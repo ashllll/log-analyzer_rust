@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tauri 命令边界统一**: `io::Error` 统一映射为 `AppError::io_error(...)`，消除冗余 `format!` 构造，错误上下文包含路径信息（影响 `config.rs`、`export.rs`、`import.rs`、`workspace.rs`、`search.rs`）
 
 ### 🐛 Bug Fixes
+- **元数据迁移后 archive upsert 偶发 `ON CONFLICT` 约束错误**: `MetadataStore::new` 启动阶段在连接池上顺序执行 PRAGMA 与 schema 迁移，sqlx 异步归还连接期间可能额外打开连接，导致部分连接保留迁移前的旧 schema，后续 `insert_archive` 触发 `ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint`。改为通过 `SqliteConnectOptions` 让每个连接应用 PRAGMA，并在独立单连接池上完成初始化/迁移后再创建运行连接池；新增 legacy archive 迁移 upsert 属性测试覆盖该不变量。
 - **正则前瞻/后瞻支持**: 引入 `fancy-regex` 引擎，修复 `(?=...)`、`(?<=...)`、`(?!...)`、`(?<!...)` 等 lookaround 模式此前编译直接失败的缺陷
 - **GC 哈希构造修复**: `scan_and_identify_orphans` 与增量 GC 使用 `shard_prefix + file_name` 作为完整哈希，修复此前仅用文件名导致的误报/漏报孤儿对象
 - **SearchPage 内存泄漏**: 添加 `scrollTimeoutRef` 并在组件卸载时清理 `setTimeout`，防止快速连续搜索时定时器堆积

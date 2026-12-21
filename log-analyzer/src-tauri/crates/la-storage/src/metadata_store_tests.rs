@@ -1877,6 +1877,135 @@ mod property_tests {
             }).unwrap();
         });
     }
+
+    #[test]
+    fn prop_legacy_archive_migration_keeps_path_upsert_contract() {
+        let config = ProptestConfig::with_cases(25);
+        let paths = ["a.zip", "b.zip", "a.zip/nested.zip"];
+
+        proptest!(config, |(rows in prop::collection::vec(
+            (0usize..paths.len(), prop::option::of(0usize..8usize)),
+            1..8
+        ))| {
+            tokio_test::block_on(async {
+                let temp_dir = TempDir::new().unwrap();
+                let db_url = format!(
+                    "sqlite://{}?mode=rwc",
+                    temp_dir.path().join("metadata.db").display()
+                );
+                let legacy_pool = sqlx::SqlitePool::connect(&db_url).await.unwrap();
+                sqlx::query(
+                    r#"
+                    CREATE TABLE archives (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        sha256_hash TEXT NOT NULL UNIQUE,
+                        virtual_path TEXT NOT NULL,
+                        original_name TEXT NOT NULL,
+                        archive_type TEXT NOT NULL,
+                        parent_archive_id INTEGER,
+                        depth_level INTEGER NOT NULL DEFAULT 0,
+                        extraction_status TEXT NOT NULL,
+                        created_at INTEGER NOT NULL,
+                        FOREIGN KEY (parent_archive_id) REFERENCES archives(id) ON DELETE CASCADE
+                    )
+                    "#,
+                )
+                .execute(&legacy_pool)
+                .await
+                .unwrap();
+
+                for (i, (path_idx, parent_idx)) in rows.iter().enumerate() {
+                    let parent = parent_idx.filter(|p| *p < i).map(|p| (p + 1) as i64);
+                    let path = paths[*path_idx];
+                    sqlx::query(
+                        "INSERT INTO archives (sha256_hash, virtual_path, original_name, archive_type, parent_archive_id, depth_level, extraction_status, created_at) VALUES (?, ?, ?, 'zip', ?, 0, 'completed', ?)",
+                    )
+                    .bind(format!("legacy_{i}"))
+                    .bind(path)
+                    .bind(path)
+                    .bind(parent)
+                    .bind(i as i64)
+                    .execute(&legacy_pool)
+                    .await
+                    .unwrap();
+                }
+                legacy_pool.close().await;
+
+                let mut latest = std::collections::HashMap::new();
+                for (i, (path_idx, _)) in rows.iter().enumerate() {
+                    latest.insert(*path_idx, i);
+                }
+
+                let store = MetadataStore::new(temp_dir.path()).await.unwrap();
+                let archives = store.get_all_archives().await.unwrap();
+                prop_assert_eq!(archives.len(), latest.len());
+
+                for archive in &archives {
+                    let path_idx = paths
+                        .iter()
+                        .position(|path| *path == archive.virtual_path)
+                        .unwrap();
+                    let retained_idx = latest[&path_idx];
+                    prop_assert_eq!(archive.id, (retained_idx + 1) as i64);
+                    prop_assert_eq!(archive.sha256_hash.clone(), format!("legacy_{retained_idx}"));
+                    let expected_parent = rows[retained_idx]
+                        .1
+                        .filter(|p| *p < retained_idx)
+                        .map(|p| (latest[&rows[p].0] + 1) as i64);
+                    prop_assert_eq!(archive.parent_archive_id, expected_parent);
+                }
+
+                let existing = &archives[0];
+                let existing_id = store
+                    .insert_archive(&ArchiveMetadata {
+                        id: 0,
+                        sha256_hash: "updated_hash".to_string(),
+                        virtual_path: existing.virtual_path.clone(),
+                        original_name: existing.virtual_path.clone(),
+                        archive_type: "zip".to_string(),
+                        parent_archive_id: None,
+                        depth_level: 0,
+                        extraction_status: "completed".to_string(),
+                    })
+                    .await
+                    .unwrap();
+                prop_assert_eq!(existing_id, existing.id);
+                prop_assert_eq!(
+                    store.count_archives().await.unwrap() as usize,
+                    latest.len()
+                );
+                let updated = store
+                    .get_all_archives()
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find(|archive| archive.virtual_path == existing.virtual_path)
+                    .unwrap();
+                prop_assert_eq!(updated.sha256_hash, "updated_hash".to_string());
+
+                let new_id = store
+                    .insert_archive(&ArchiveMetadata {
+                        id: 0,
+                        sha256_hash: "updated_hash".to_string(),
+                        virtual_path: "new.zip".to_string(),
+                        original_name: "new.zip".to_string(),
+                        archive_type: "zip".to_string(),
+                        parent_archive_id: None,
+                        depth_level: 0,
+                        extraction_status: "completed".to_string(),
+                    })
+                    .await
+                    .unwrap();
+                prop_assert!(new_id > 0);
+                prop_assert_eq!(
+                    store.count_archives().await.unwrap() as usize,
+                    latest.len() + 1
+                );
+
+                Ok(())
+            }).unwrap();
+        });
+    }
 }
 
 #[tokio::test]
