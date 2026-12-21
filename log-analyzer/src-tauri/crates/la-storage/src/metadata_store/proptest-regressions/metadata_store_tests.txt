@@ -5,3 +5,6 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc dbc2885dc575097c369ef88d3920a570394e1fde1220b6b823184bb7f84a1537 # shrinks to files = [FileMetadata { id: 0, sha256_hash: "bbb846103ab1dedb37bbdaaf72f6d40ec1a45c721ece18e6d8ee980426b41fa2", virtual_path: "_7_q_W9Tt5Zle-T_L.8SG7./wJhG0CFVV3mjk_H_dP.L_F_C/BW__aQ_.Rax-_3U_-bu/0Bol__E-_S5/_r_cx_i246b_.Fjrp_9o3CU7Jm/TsILLo1AF-r8__k", original_name: "_7Hne7-DQ.Seth3.-.2w", size: 57759525, modified_time: 785172568, mime_type: None, parent_archive_id: None, depth_level: 6, min_timestamp: None, max_timestamp: None, level_mask: None, analysis_status: Pending }]
+cc 6e0a41b8d8660533f23659994a8c323bdbe55da54d172a30347899d3db767c73 # shrinks to rows = [(0, None), (1, None), (0, Some(6))]
+cc dcafa449d8b577655e64e5149e16fd5b72140f1747125dacd4d661bb94e49940 # shrinks to rows = [(0, None), (0, None), (2, Some(2)), (2, None), (1, Some(5)), (1, None), (0, None)]
+cc cd2d31733d1f578ebf8a6c80c5378badc14efd1d602774fcb2e2b28a17ccac59 # shrinks to rows = [(0, Some(3)), (0, Some(1)), (2, Some(3))]

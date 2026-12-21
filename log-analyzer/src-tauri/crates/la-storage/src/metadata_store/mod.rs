@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use la_core::error::{AppError, Result};
 pub use la_core::storage_types::{ArchiveMetadata, FileMetadata};
 use la_core::traits::MetadataStorage;
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::SqlitePool;
 use std::path::Path;
 use std::time::Duration;
@@ -55,9 +55,39 @@ impl MetadataStore {
             })?;
 
         let db_path = workspace_dir.join("metadata.db");
-        let db_url = format!("sqlite://{}?mode=rwc", db_path.display());
 
         info!(path = %db_path.display(), "Initializing metadata store");
+
+        // Apply PRAGMAs through connect options so every pooled connection gets them.
+        let options = SqliteConnectOptions::new()
+            .filename(&db_path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .busy_timeout(Duration::from_secs(5))
+            .pragma("cache_size", "-8000")
+            .pragma("mmap_size", "268435456")
+            .pragma("temp_store", "MEMORY");
+
+        // sqlx returns connections to the pool on a spawned task, so sequential
+        // queries can open extra connections. Run all schema work on a dedicated
+        // single connection so no pool connection can keep a pre-migration schema.
+        let setup_pool = SqlitePoolOptions::new()
+            .min_connections(1)
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(30))
+            .connect_with(options.clone())
+            .await
+            .map_err(|e| AppError::database_error(format!("Failed to connect to database: {e}")))?;
+
+        info!(path = %db_path.display(), "WAL mode enabled for better concurrency");
+
+        schema::init_schema(&setup_pool).await?;
+        schema::migrate_schema_v2(&setup_pool).await?;
+        schema::migrate_schema_v3(&setup_pool).await?;
+        schema::migrate_schema_v4(&setup_pool).await?;
+        schema::migrate_schema_v5(&setup_pool).await?;
+        setup_pool.close().await;
 
         let pool: SqlitePool = SqlitePoolOptions::new()
             .min_connections(1)
@@ -65,30 +95,9 @@ impl MetadataStore {
             .acquire_timeout(Duration::from_secs(30))
             .idle_timeout(Duration::from_secs(600))
             .max_lifetime(Duration::from_secs(1800))
-            .connect(&db_url)
+            .connect_with(options)
             .await
             .map_err(|e| AppError::database_error(format!("Failed to connect to database: {e}")))?;
-
-        for pragma in &[
-            "PRAGMA journal_mode = WAL",
-            "PRAGMA synchronous = NORMAL",
-            "PRAGMA cache_size = -8000",
-            "PRAGMA busy_timeout = 5000",
-            "PRAGMA mmap_size = 268435456",
-            "PRAGMA temp_store = MEMORY",
-        ] {
-            sqlx::query(pragma).execute(&pool).await.map_err(|e| {
-                AppError::database_error(format!("Failed to set PRAGMA '{pragma}': {e}"))
-            })?;
-        }
-
-        info!(path = %db_path.display(), "WAL mode enabled for better concurrency");
-
-        schema::init_schema(&pool).await?;
-        schema::migrate_schema_v2(&pool).await?;
-        schema::migrate_schema_v3(&pool).await?;
-        schema::migrate_schema_v4(&pool).await?;
-        schema::migrate_schema_v5(&pool).await?;
 
         Ok(Self { pool })
     }
