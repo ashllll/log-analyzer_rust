@@ -21,7 +21,7 @@ use la_core::error::{AppError, ErrorCategory, Result};
 use la_core::models::config::{ArchiveConfig, FileFilterConfig};
 use la_core::storage_types::{ArchiveMetadata, FileMetadata};
 use la_core::traits::AppConfigProvider;
-use la_core::utils::path::normalize_path_separator;
+use la_core::utils::path::normalize_virtual_path;
 use la_core::utils::path_security::has_parent_directory_component;
 use la_storage::{ContentAddressableStorage, MetadataStore};
 use std::path::{Component, Path, PathBuf};
@@ -867,7 +867,7 @@ async fn prepare_regular_file_import(
         metadata: FileMetadata {
             id: 0,
             sha256_hash: hash,
-            virtual_path: normalize_path_separator(virtual_path),
+            virtual_path: normalize_virtual_path(virtual_path),
             original_name: file_name,
             size: file_size,
             modified_time,
@@ -995,11 +995,11 @@ fn detect_mime_type(path: &Path) -> Option<String> {
 }
 
 fn build_child_virtual_path(parent_virtual_path: &str, relative_path: &Path) -> String {
-    format!(
+    normalize_virtual_path(&format!(
         "{}/{}",
         parent_virtual_path,
-        normalize_path_separator(&relative_path.to_string_lossy())
-    )
+        relative_path.to_string_lossy()
+    ))
 }
 
 /// Process path recursively using CAS and MetadataStore
@@ -1196,7 +1196,7 @@ async fn extract_and_process_archive_with_cas_and_checkpoints(
     let archive_metadata = ArchiveMetadata {
         id: 0, // Will be auto-generated
         sha256_hash: archive_hash.clone(),
-        virtual_path: normalize_path_separator(virtual_path),
+        virtual_path: normalize_virtual_path(virtual_path),
         original_name: file_name.clone(),
         archive_type: archive_type.clone(),
         parent_archive_id,
@@ -1367,7 +1367,7 @@ async fn extract_and_process_archive_with_cas_and_checkpoints(
         };
 
         // 修复虚拟路径重复：virtual_path 已包含压缩包名，只需拼接 relative_path
-        let new_virtual = format!("{}/{}", virtual_path, relative_path.to_string_lossy());
+        let new_virtual = build_child_virtual_path(virtual_path, relative_path);
 
         // 虚拟路径长度守卫：防止嵌套压缩包路径无限膨胀（DoS）
         const MAX_VIRTUAL_PATH_LENGTH: usize = 1024;
@@ -1400,7 +1400,7 @@ async fn extract_and_process_archive_with_cas_and_checkpoints(
             let nested_metadata = FileMetadata {
                 id: 0,
                 sha256_hash: hash.clone(),
-                virtual_path: normalize_path_separator(&new_virtual),
+                virtual_path: normalize_virtual_path(&new_virtual),
                 original_name: file_name.clone(),
                 size: file_size,
                 modified_time: 0,
@@ -1415,7 +1415,7 @@ async fn extract_and_process_archive_with_cas_and_checkpoints(
             context.metadata_store.insert_file(&nested_metadata).await?;
 
             // 增量分析：深层嵌套压缩包也计算统计
-            let vp = normalize_path_separator(&new_virtual);
+            let vp = normalize_virtual_path(&new_virtual);
             context.queue_file_stats_update(hash, vp).await;
             continue;
         }

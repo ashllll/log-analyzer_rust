@@ -67,10 +67,11 @@ async fn persist_file_snapshot(
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| file_path.to_string());
+    let virtual_path = la_core::utils::path::normalize_virtual_path(virtual_path);
     let file_metadata = la_core::storage_types::FileMetadata {
         id: 0,
         sha256_hash: hash,
-        virtual_path: virtual_path.to_string(),
+        virtual_path,
         original_name: file_name,
         size: content.len() as i64,
         modified_time: 0,
@@ -409,6 +410,30 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn watched_snapshot_normalizes_backslash_virtual_path_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let source_dir = temp.path().join("source");
+        std::fs::create_dir(&source_dir).unwrap();
+        let path = source_dir.join("app.log");
+        std::fs::write(&path, "first ERROR\n").unwrap();
+        let workspace = temp.path().join("workspace");
+        let cas = la_storage::ContentAddressableStorage::new(workspace.clone());
+        let metadata = la_storage::MetadataStore::new(&workspace).await.unwrap();
+
+        persist_file_snapshot(&cas, &metadata, path.to_str().unwrap(), "source/app.log")
+            .await
+            .unwrap();
+        std::fs::write(&path, "second INFO\n").unwrap();
+        persist_file_snapshot(&cas, &metadata, path.to_str().unwrap(), r"source\app.log")
+            .await
+            .unwrap();
+
+        let files = metadata.get_all_files().await.unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].virtual_path, "source/app.log");
     }
 
     #[test]

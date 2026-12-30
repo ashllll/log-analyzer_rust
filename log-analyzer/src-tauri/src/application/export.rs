@@ -59,9 +59,8 @@ fn persist_export(
         .sync_all()
         .map_err(|e| export_error("IO_ERROR", e.to_string()))?;
 
-    temporary
-        .persist(destination)
-        .map_err(|e| export_error("IO_ERROR", e.error.to_string()))?;
+    crate::utils::path::persist_temp_file(temporary, destination)
+        .map_err(|e| export_error("IO_ERROR", e.to_string()))?;
     Ok(())
 }
 
