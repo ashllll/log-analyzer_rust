@@ -12,10 +12,15 @@ jobs:
       - name: Checkout (token auth, no JS action)
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NAS_HOST: ${{ vars.NAS_HOST }}
         run: |
           set -euo pipefail
+          if [ -z "${NAS_HOST:-}" ]; then
+            echo "::error::Missing required Gitea variable NAS_HOST (set repository or org variable NAS_HOST before running gates)." >&2
+            exit 1
+          fi
           git init -q .
-          git remote add origin "http://llll:${TOKEN}@192.168.20.193:3000/llll/log-analyzer_rust.git"
+          git remote add origin "http://x-access-token:${TOKEN}@${NAS_HOST}:3000/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
       - name: Baseline preflight

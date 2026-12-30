@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Clippy 配置兼容**: `.clippy.toml` 中 `unwrap_used`/`expect_used` 等 lint 名称从 snake_case 修正为 kebab-case，适配 Rust 1.94
 
 ### Changed
+- **公开仓脱敏与 CI 参数化**：`.gitea/workflows/gates.yml` 改为从 `vars.NAS_HOST` 注入地址并在缺失时快速失败（移除硬编码局域网 IP 与用户名），`reasonix.toml` 中本机绝对路径改为相对路径
 - 精简仓库说明文档，仅保留长期维护的核心 README、流程文档和架构文档
 - 更新搜索、CAS 与模块架构文档，使描述与当前代码主链路一致
 - 修正 CI/CD 自动发布链路，改为仅由 tag push 触发 Release，避免重复发布同一版本
