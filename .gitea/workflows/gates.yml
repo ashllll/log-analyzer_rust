@@ -20,8 +20,12 @@ jobs:
             exit 1
           fi
           git init -q .
-          git remote add origin "http://x-access-token:${TOKEN}@${NAS_HOST}:3000/${{ github.repository }}.git"
-          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git remote add origin "http://${NAS_HOST}:3000/${{ github.repository }}.git"
+          AUTH_HEADER="$(printf '%s' "x-access-token:${TOKEN}" | base64 | tr -d '\r\n')"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="Authorization: Basic ${AUTH_HEADER}" \
+            git fetch -q --depth 1 origin "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
       - name: Baseline preflight
         run: bash scripts/preflight.sh

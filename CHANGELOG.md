@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tauri 命令边界统一**: `io::Error` 统一映射为 `AppError::io_error(...)`，消除冗余 `format!` 构造，错误上下文包含路径信息（影响 `config.rs`、`export.rs`、`import.rs`、`workspace.rs`、`search.rs`）
 
 ### 🐛 Bug Fixes
+- **SQLite 连接池 PRAGMA 与迁移一致性**: `la-storage` 改用 `SqliteConnectOptions` + `.after_connect` 逐连接下发 `WAL`/`synchronous=NORMAL`/`busy_timeout=5000`/`foreign_keys=ON` 及缓存参数；`migrate_schema_v4/v5` 在单连接完成检查、DDL 与语句缓存清理，消除池化迁移偶发 `ON CONFLICT` 约束异常
+- **Windows 路径与配置保存修复**: `FileTailer::virtual_path()` 统一使用 `/` 分隔符；导出路径校验新增 `is_rooted_path()` 识别 `%2F` 等编码根路径并支持多轮 `url_decode_recursive`；`ConfigUseCase::save()` 增加全局写锁与 Windows `PermissionDenied`（os error 5/32）有界重试
+- **CI/Gitea 工作流加固**: `pr-validation.yml` 中 `Dependency Review` 增加 `if: vars.DEPENDENCY_GRAPH_ENABLED == 'true'` 适配未开启 Dependency Graph 的仓库（启用后 CVE 仍严格阻断）；`.gitea/workflows/gates.yml` 改用 `GIT_CONFIG_COUNT=1` 环境变量传 `http.extraheader` 避免将 Token 写入 `.git/config` 或命令行参数
 - **正则前瞻/后瞻支持**: 引入 `fancy-regex` 引擎，修复 `(?=...)`、`(?<=...)`、`(?!...)`、`(?<!...)` 等 lookaround 模式此前编译直接失败的缺陷
 - **GC 哈希构造修复**: `scan_and_identify_orphans` 与增量 GC 使用 `shard_prefix + file_name` 作为完整哈希，修复此前仅用文件名导致的误报/漏报孤儿对象
 - **SearchPage 内存泄漏**: 添加 `scrollTimeoutRef` 并在组件卸载时清理 `setTimeout`，防止快速连续搜索时定时器堆积

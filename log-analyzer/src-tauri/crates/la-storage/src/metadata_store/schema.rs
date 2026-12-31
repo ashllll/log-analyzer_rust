@@ -4,7 +4,7 @@
 //! the SQLite tables, indexes, triggers, and perform schema migrations.
 
 use la_core::error::{AppError, Result};
-use sqlx::{Connection, Row, SqlitePool};
+use sqlx::{Connection, Row, SqliteConnection, SqlitePool};
 use tracing::info;
 
 const CREATE_FILES_TABLE_SQL: &str = r#"
@@ -223,13 +223,13 @@ pub(crate) async fn migrate_schema_v3(pool: &SqlitePool) -> Result<()> {
 }
 
 async fn has_single_column_unique_index(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     table: &str,
     column: &str,
 ) -> Result<bool> {
     let escaped_table = table.replace('\'', "''");
     let indexes = sqlx::query(&format!("PRAGMA index_list('{escaped_table}')"))
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| {
             AppError::database_error(format!("Failed to inspect indexes for '{table}': {e}"))
@@ -248,7 +248,7 @@ async fn has_single_column_unique_index(
             .map_err(|e| AppError::database_error(format!("Invalid index metadata: {e}")))?;
         let escaped_name = index_name.replace('"', "\"\"");
         let columns = sqlx::query(&format!(r#"PRAGMA index_info("{escaped_name}")"#))
-            .fetch_all(pool)
+            .fetch_all(&mut *conn)
             .await
             .map_err(|e| {
                 AppError::database_error(format!(
@@ -275,14 +275,20 @@ async fn has_single_column_unique_index(
 /// per visible virtual path, so identical content can appear at multiple paths
 /// while a re-import of the same path replaces its content reference.
 pub(crate) async fn migrate_schema_v4(pool: &SqlitePool) -> Result<()> {
-    let hash_is_unique = has_single_column_unique_index(pool, "files", "sha256_hash").await?;
+    let mut connection = pool.acquire().await.map_err(|e| {
+        AppError::database_error(format!(
+            "Failed to acquire connection for v4 migration: {e}"
+        ))
+    })?;
+    let hash_is_unique =
+        has_single_column_unique_index(&mut connection, "files", "sha256_hash").await?;
     let virtual_path_is_unique =
-        has_single_column_unique_index(pool, "files", "virtual_path").await?;
+        has_single_column_unique_index(&mut connection, "files", "virtual_path").await?;
     if !hash_is_unique && virtual_path_is_unique {
         return Ok(());
     }
 
-    let mut tx = pool
+    let mut tx = connection
         .begin()
         .await
         .map_err(|e| AppError::database_error(format!("Failed to begin v4 migration: {e}")))?;
@@ -378,6 +384,13 @@ pub(crate) async fn migrate_schema_v4(pool: &SqlitePool) -> Result<()> {
         .await
         .map_err(|e| AppError::database_error(format!("Failed to commit v4 migration: {e}")))?;
 
+    connection.close_on_drop();
+    connection.clear_cached_statements().await.map_err(|e| {
+        AppError::database_error(format!(
+            "Failed to clear cached statements after v4 migration: {e}"
+        ))
+    })?;
+
     info!("Migrated file metadata identity from hash to virtual path");
     Ok(())
 }
@@ -385,18 +398,19 @@ pub(crate) async fn migrate_schema_v4(pool: &SqlitePool) -> Result<()> {
 /// Move archive metadata identity from content hash to virtual path while
 /// preserving all parent-child references.
 pub(crate) async fn migrate_schema_v5(pool: &SqlitePool) -> Result<()> {
-    let hash_is_unique = has_single_column_unique_index(pool, "archives", "sha256_hash").await?;
-    let virtual_path_is_unique =
-        has_single_column_unique_index(pool, "archives", "virtual_path").await?;
-    if !hash_is_unique && virtual_path_is_unique {
-        return Ok(());
-    }
-
     let mut connection = pool.acquire().await.map_err(|e| {
         AppError::database_error(format!(
             "Failed to acquire connection for v5 migration: {e}"
         ))
     })?;
+    let hash_is_unique =
+        has_single_column_unique_index(&mut connection, "archives", "sha256_hash").await?;
+    let virtual_path_is_unique =
+        has_single_column_unique_index(&mut connection, "archives", "virtual_path").await?;
+    if !hash_is_unique && virtual_path_is_unique {
+        return Ok(());
+    }
+
     sqlx::query("PRAGMA foreign_keys = OFF")
         .execute(&mut *connection)
         .await
@@ -616,6 +630,22 @@ pub(crate) async fn migrate_schema_v5(pool: &SqlitePool) -> Result<()> {
         return Err(AppError::database_error(
             "Foreign key enforcement remained disabled after v5 migration",
         ));
+    }
+
+    if migration_result.is_ok() {
+        connection.close_on_drop();
+        let verified_unique =
+            has_single_column_unique_index(&mut connection, "archives", "virtual_path").await?;
+        if !verified_unique {
+            return Err(AppError::database_error(
+                "Archive path migration did not leave a UNIQUE constraint on archives.virtual_path",
+            ));
+        }
+        connection.clear_cached_statements().await.map_err(|e| {
+            AppError::database_error(format!(
+                "Failed to clear cached statements after v5 migration: {e}"
+            ))
+        })?;
     }
 
     migration_result?;
