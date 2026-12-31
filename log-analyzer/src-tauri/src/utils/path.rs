@@ -202,6 +202,42 @@ pub fn safe_path_join(base: &Path, component: &str) -> PathBuf {
     safe_path
 }
 
+#[cfg(windows)]
+fn is_transient_persist_error(error: &std::io::Error) -> bool {
+    // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+#[cfg(not(windows))]
+fn is_transient_persist_error(_error: &std::io::Error) -> bool {
+    false
+}
+
+/// Atomically persist a temporary file, retrying transient Windows access/sharing errors.
+pub(crate) fn persist_temp_file(
+    mut temporary: tempfile::NamedTempFile,
+    destination: &Path,
+) -> std::io::Result<std::fs::File> {
+    const MAX_RETRIES: u32 = 10;
+    const INITIAL_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
+    const MAX_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+
+    let mut delay = INITIAL_DELAY;
+    for attempt in 0..=MAX_RETRIES {
+        match temporary.persist(destination) {
+            Ok(file) => return Ok(file),
+            Err(err) if attempt < MAX_RETRIES && is_transient_persist_error(&err.error) => {
+                temporary = err.file;
+                std::thread::sleep(delay);
+                delay = std::cmp::min(delay.saturating_mul(2), MAX_DELAY);
+            }
+            Err(err) => return Err(err.error),
+        }
+    }
+
+    unreachable!("persist_temp_file returns on the final attempt")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

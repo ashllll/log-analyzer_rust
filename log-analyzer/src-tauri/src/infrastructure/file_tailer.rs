@@ -109,8 +109,12 @@ impl FileTailer {
     pub fn virtual_path(&self, path: &Path) -> String {
         // Import uses the selected root basename followed by the relative path.
         // For a watched file the relative suffix is empty, so keep its basename.
-        let root_name = self.watched_path.file_name().unwrap_or_default();
-        match path.strip_prefix(&self.watched_path) {
+        // Simplify Windows extended-length (`\\?\`) prefixes before matching,
+        // and normalize separators to `/` so identities match across platforms.
+        let watched = dunce::simplified(&self.watched_path);
+        let candidate = dunce::simplified(path);
+        let root_name = watched.file_name().unwrap_or_default();
+        let raw = match candidate.strip_prefix(watched) {
             Ok(relative) if relative.as_os_str().is_empty() => {
                 root_name.to_string_lossy().into_owned()
             }
@@ -118,8 +122,9 @@ impl FileTailer {
                 .join(relative)
                 .to_string_lossy()
                 .into_owned(),
-            Err(_) => path.to_string_lossy().into_owned(),
-        }
+            Err(_) => candidate.to_string_lossy().into_owned(),
+        };
+        la_core::utils::path::normalize_virtual_path(&raw)
     }
 }
 
@@ -331,12 +336,36 @@ mod tests {
 
         let tailer = FileTailer::new(dir.path().to_path_buf());
         let vp = tailer.virtual_path(&path);
-        let expected = Path::new(dir.path().file_name().unwrap()).join("sub/test.log");
-        assert_eq!(vp, expected.to_string_lossy());
-        assert!(
-            vp.ends_with("test.log"),
-            "Expected '.../test.log', got '{vp}'"
+        let expected = format!(
+            "{}/sub/test.log",
+            dir.path().file_name().unwrap().to_string_lossy()
         );
+        assert_eq!(vp, expected);
+        assert!(
+            vp.ends_with("/sub/test.log"),
+            "Expected '.../sub/test.log', got '{vp}'"
+        );
+        assert!(
+            !vp.contains('\\'),
+            "Virtual path must not contain backslashes: '{vp}'"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn virtual_path_handles_windows_extended_length_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let path = write_temp_file(&sub, "test.log", "a\n");
+        let extended = PathBuf::from(format!(r"\\?\{}", path.display()));
+
+        let tailer = FileTailer::new(dir.path().to_path_buf());
+        let expected = format!(
+            "{}/sub/test.log",
+            dir.path().file_name().unwrap().to_string_lossy()
+        );
+        assert_eq!(tailer.virtual_path(&extended), expected);
     }
 
     #[test]

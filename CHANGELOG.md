@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Clippy 配置兼容**: `.clippy.toml` 中 `unwrap_used`/`expect_used` 等 lint 名称从 snake_case 修正为 kebab-case，适配 Rust 1.94
 
 ### Changed
+- **更新 `dtolnay/rust-toolchain` 固定 SHA**：将 7 个 GitHub Actions 工作流中的 `dtolnay/rust-toolchain` 固定 SHA 更新为上游 `v1`/`master` 最新 advertised commit `d915a31d`（共 11 处引用，保留 `toolchain: 1.88.0`），修复 `CI Configuration` 远端 SHA 校验失败
+- **公开仓脱敏与 CI 参数化**：`.gitea/workflows/gates.yml` 改为从 `vars.NAS_HOST` 注入地址并在缺失时快速失败（移除硬编码局域网 IP 与用户名），`reasonix.toml` 中本机绝对路径改为相对路径
 - 精简仓库说明文档，仅保留长期维护的核心 README、流程文档和架构文档
 - 更新搜索、CAS 与模块架构文档，使描述与当前代码主链路一致
 - 修正 CI/CD 自动发布链路，改为仅由 tag push 触发 Release，避免重复发布同一版本
@@ -39,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ESLint `no-explicit-any` 从 `off` 恢复为 `warn`
 
 ### Fixed
+- 修复 Windows 上 `ConfigUseCase::save` 并发原子替换 `config.json` 时触发 `ERROR_ACCESS_DENIED (os error 5)` 的问题：新增进程内保存互斥锁，并抽出共享的 `persist_temp_file` 原子替换重试 helper（`ConfigUseCase::save` 与 `export.rs` 共用）处理 Windows 瞬时共享/访问冲突
+- 修复 Windows 上 `validate_export_path` 与 `resolve_export_path` 未拦截编码后绝对路径（`%2F...`、`%5C...`、UNC、盘符及多重编码变体）的问题：统一使用跨平台 `is_absolute_or_rooted_path` / `is_encoded_absolute_path` 校验，同时保留原生保存对话框绝对路径行为
+- 修复 Windows 上 `FileTailer::virtual_path`、`WatcherRunner::persist_file_snapshot` 与归档导入 `processor.rs` 的虚拟路径分隔符不一致（混用 `\` 与 `/`）导致监听更新未替换导入记录、产生重复记录的问题：统一复用 `la_core::utils::path::normalize_virtual_path`（全平台 `/`）并在 `FileTailer::virtual_path` 中通过 `dunce::simplified` 兼容 Windows `\\?\` 前缀
 - 修复 Windows Release 工作流仍使用旧版 `ilammy/msvc-toolchain@v1` 且携带过时 `toolset: latest` 配置的问题
 - 修复“工作区版本已领先于最新 tag 时，自动发版可能把版本号回写变低”的边界条件
 
