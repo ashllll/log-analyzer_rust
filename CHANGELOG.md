@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Clippy 配置兼容**: `.clippy.toml` 中 `unwrap_used`/`expect_used` 等 lint 名称从 snake_case 修正为 kebab-case，适配 Rust 1.94
 
 ### Changed
+- **按需启用 `PR Validation` 依赖审查**：将 `.github/workflows/pr-validation.yml` 的 `Dependency Review` 任务限定在 `vars.ENABLE_DEPENDENCY_REVIEW == 'true'` 时运行（避免仓库未启用 GitHub Dependency graph 时阻塞 PR 校验），并在 `scripts/check_ci_workflows.mjs` 中新增对应工作流不变量校验
 - **更新 `dtolnay/rust-toolchain` 固定 SHA**：将 7 个 GitHub Actions 工作流中的 `dtolnay/rust-toolchain` 固定 SHA 更新为上游 `v1`/`master` 最新 advertised commit `d915a31d`（共 11 处引用，保留 `toolchain: 1.88.0`），修复 `CI Configuration` 远端 SHA 校验失败
 - **公开仓脱敏与 CI 参数化**：`.gitea/workflows/gates.yml` 改为从 `vars.NAS_HOST` 注入地址并在缺失时快速失败（移除硬编码局域网 IP 与用户名），`reasonix.toml` 中本机绝对路径改为相对路径
 - 精简仓库说明文档，仅保留长期维护的核心 README、流程文档和架构文档

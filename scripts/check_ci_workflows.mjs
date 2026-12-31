@@ -181,6 +181,12 @@ if (!docsWorkflowSource.includes('name: Validate documentation')) {
   addError('.github/workflows/docs-pages.yml', 'documentation validation must remain an independent required signal');
 }
 
+const prValidationSource = readFileSync(join(projectRoot, '.github/workflows/pr-validation.yml'), 'utf8');
+const dependencyReviewJob = jobBlocks(prValidationSource).find(job => job.name === 'dependency-review');
+if (dependencyReviewJob && !dependencyReviewJob.text.includes("vars.ENABLE_DEPENDENCY_REVIEW == 'true'")) {
+  addError('.github/workflows/pr-validation.yml', "Dependency Review must be explicitly enabled via vars.ENABLE_DEPENDENCY_REVIEW == 'true' without blocking PR validation when Dependency graph is disabled");
+}
+
 const tarpaulinSource = readFileSync(join(projectRoot, tarpaulinConfig), 'utf8');
 if (/^\s*features\s*=\s*["']all["']\s*$/m.test(tarpaulinSource)) {
   addError(tarpaulinConfig, 'use all-features = true, not features = "all"');

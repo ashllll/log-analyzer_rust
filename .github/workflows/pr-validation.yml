@@ -14,9 +14,10 @@ env:
   NODE_VERSION: '22'
 
 jobs:
-  # 依赖审查
+  # 依赖审查（默认关闭；启用 GitHub Dependency graph 后设置仓库变量 ENABLE_DEPENDENCY_REVIEW=true 开启）
   dependency-review:
     name: Dependency Review
+    if: vars.ENABLE_DEPENDENCY_REVIEW == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
