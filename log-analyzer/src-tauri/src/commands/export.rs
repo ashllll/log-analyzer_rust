@@ -28,7 +28,7 @@ fn resolve_export_path(
         }
     }
 
-    if std::path::Path::new(&validated).is_absolute() && !save_path.is_absolute() {
+    if crate::utils::validation::is_encoded_absolute_path(requested_path, &validated) {
         return Err(CommandError::new(
             "ENCODED_ABSOLUTE_PATH_REJECTED",
             "导出路径不能使用编码后的绝对路径".to_string(),
@@ -152,9 +152,20 @@ mod tests {
         let downloads = root.path().join("downloads");
         std::fs::create_dir_all(&downloads).unwrap();
 
-        let result = resolve_export_path(&downloads, "%2Ftmp%2Foutside.json");
-
-        assert!(result.is_err());
+        for encoded in [
+            "%2Ftmp%2Foutside.json",
+            "%252Ftmp%252Foutside.json",
+            "%5CWindows%5CSystem32%5Coutside.json",
+            "%5C%5Cserver%5Cshare%5Coutside.json",
+            "C%3A%5Cwindows%5Coutside.json",
+            "C%3A/windows/outside.json",
+        ] {
+            let result = resolve_export_path(&downloads, encoded);
+            assert!(
+                result.is_err(),
+                "expected encoded absolute path to be rejected: {encoded}"
+            );
+        }
     }
 
     #[test]

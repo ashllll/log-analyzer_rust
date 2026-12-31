@@ -515,8 +515,17 @@ mod tests {
     fn test_validate_export_path() {
         assert!(validate_export_path("file.txt").is_ok());
         assert!(validate_export_path("path/to/file").is_ok());
+        assert!(validate_export_path("dir/sub%2Ffile.txt").is_ok());
         assert!(validate_export_path("/path/to/file").is_ok());
         assert!(validate_export_path("%2Fpath%2Fto%2Ffile").is_err());
+        assert!(validate_export_path("%2fpath%2fto%2ffile").is_err());
+        assert!(validate_export_path("%252Fpath%252Fto%252Ffile").is_err());
+        assert!(validate_export_path("%u002Fpath%u002Fto%u002Ffile").is_err());
+        assert!(validate_export_path("%5Cpath%5Cto%5Cfile").is_err());
+        assert!(validate_export_path("%5C%5Cserver%5Cshare%5Cfile").is_err());
+        assert!(validate_export_path("%2F%2Fserver%2Fshare%2Ffile").is_err());
+        assert!(validate_export_path("C%3A%5Cwindows%5Cfile.txt").is_err());
+        assert!(validate_export_path("C%3A/windows/file.txt").is_err());
         assert!(validate_export_path("../file.txt").is_err());
         assert!(validate_export_path("path/../file.txt").is_err());
         assert!(validate_export_path("file\0.txt").is_err());
@@ -610,6 +619,45 @@ pub fn validate_search_query(query: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 判断路径字符串在 Unix 或 Windows 语义下是否为绝对路径、根路径、盘符路径或 UNC 路径。
+///
+/// 不依赖当前宿主机平台，确保 Windows 上 `/path`、`\path` 以及 Unix 上 `C:\path`
+/// 在解码后都能被一致识别。
+pub(crate) fn is_absolute_or_rooted_path(path: &str) -> bool {
+    let path_obj = std::path::Path::new(path);
+    if path_obj.is_absolute() || path_obj.has_root() {
+        return true;
+    }
+    if path.starts_with('/') || path.starts_with('\\') {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+/// 判断原始输入并非绝对/根路径，但 URL 解码（含多重编码）后变成绝对/根路径。
+pub(crate) fn is_encoded_absolute_path(raw: &str, decoded: &str) -> bool {
+    if is_absolute_or_rooted_path(raw) {
+        return false;
+    }
+    if is_absolute_or_rooted_path(decoded) {
+        return true;
+    }
+
+    let mut current = decoded.to_string();
+    for _ in 0..3 {
+        let next = url_decode(&current);
+        if next == current {
+            break;
+        }
+        if is_absolute_or_rooted_path(&next) {
+            return true;
+        }
+        current = next;
+    }
+    false
+}
+
 /// 验证导出路径安全性
 ///
 /// FIX(HI-10): 复用 `prevent_path_traversal()` 进行全面的路径安全检查，
@@ -618,12 +666,12 @@ pub fn validate_search_query(query: &str) -> Result<(), String> {
 pub fn validate_export_path(path: &str) -> Result<(), String> {
     // 全面路径遍历检测（包含 URL 解码、Unicode NFC、null 字节、控制字符）
     let validated = prevent_path_traversal(path)?;
-    let path_obj = std::path::Path::new(path);
-    if std::path::Path::new(&validated).is_absolute() && !path_obj.is_absolute() {
+    if is_encoded_absolute_path(path, &validated) {
         return Err("导出路径不能使用编码后的绝对路径".to_string());
     }
 
     // 额外的 ParentDir 检查（防御深层路径遍历）
+    let path_obj = std::path::Path::new(path);
     if path_obj
         .components()
         .any(|c| c == std::path::Component::ParentDir)

@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ESLint `no-explicit-any` 从 `off` 恢复为 `warn`
 
 ### Fixed
+- 修复 Windows 上 `ConfigUseCase::save` 并发原子替换 `config.json` 时触发 `ERROR_ACCESS_DENIED (os error 5)` 的问题：新增进程内保存互斥锁，并抽出共享的 `persist_temp_file` 原子替换重试 helper（`ConfigUseCase::save` 与 `export.rs` 共用）处理 Windows 瞬时共享/访问冲突
+- 修复 Windows 上 `validate_export_path` 与 `resolve_export_path` 未拦截编码后绝对路径（`%2F...`、`%5C...`、UNC、盘符及多重编码变体）的问题：统一使用跨平台 `is_absolute_or_rooted_path` / `is_encoded_absolute_path` 校验，同时保留原生保存对话框绝对路径行为
+- 修复 Windows 上 `FileTailer::virtual_path`、`WatcherRunner::persist_file_snapshot` 与归档导入 `processor.rs` 的虚拟路径分隔符不一致（混用 `\` 与 `/`）导致监听更新未替换导入记录、产生重复记录的问题：统一复用 `la_core::utils::path::normalize_virtual_path`（全平台 `/`）并在 `FileTailer::virtual_path` 中通过 `dunce::simplified` 兼容 Windows `\\?\` 前缀
 - 修复 Windows Release 工作流仍使用旧版 `ilammy/msvc-toolchain@v1` 且携带过时 `toolset: latest` 配置的问题
 - 修复“工作区版本已领先于最新 tag 时，自动发版可能把版本号回写变低”的边界条件
 
